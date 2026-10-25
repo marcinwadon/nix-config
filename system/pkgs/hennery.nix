@@ -14,24 +14,24 @@
 # then `gh attestation verify` of SHA256SUMS and of each archive). The hex is
 # kept exactly as SHA256SUMS prints it so the two can be compared by eye.
 #
-# v0.1.4: tag object signed by the pinned fingerprint, source commit
-# 0f3d25171f9cf1805c1d4a1752cdbe20bf69007b; SHA256SUMS and all three archives
-# carry a Sigstore provenance attestation for release.yml@refs/tags/v0.1.4.
+# v0.3.5: tag object signed by the pinned fingerprint, source commit
+# 45065d7cb58832fc9299abb5984c43f574216341; SHA256SUMS and all three archives
+# carry a Sigstore provenance attestation for release.yml@refs/tags/v0.3.5.
 let
-  version = "0.1.4";
+  version = "0.3.5";
 
   archives = {
     aarch64-darwin = {
       target = "aarch64-apple-darwin";
-      sha256 = "a6b567c2aea8ac6ecb7d8803847a3171a3d687fb66d1cf722eb3a905b4a4ea79";
+      sha256 = "f7bdce54eeb6e6a1565cb1c585150ed498d5b8614a661907f3cb67b2b8bb9008";
     };
     aarch64-linux = {
       target = "aarch64-unknown-linux-musl";
-      sha256 = "a8f0910df414edc447d03c6c4c1cdb3784d0fa10bac0c881dee51c4e3a4a742d";
+      sha256 = "9b170283baf7d09fc487a4fb5419c66fee7d5b4ad9a46ca740f07a38a6df9a7b";
     };
     x86_64-linux = {
       target = "x86_64-unknown-linux-musl";
-      sha256 = "83d6fe147c20eace44d53cf58d40b1a36d5477f769380198f13274a19d61a16d";
+      sha256 = "3d330f3702c573c1a7b3f3b3de7985fe536bdb6ba17438604ae7fabff06dea3e";
     };
   };
 
