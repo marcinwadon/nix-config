@@ -222,6 +222,179 @@ class Tests(unittest.TestCase):
         self.store.enqueue("next", "Continue")
         self.assertEqual(self.store.next_inbox()["request_key"], "next")
 
+    def test_only_worker_and_watch_inbox_kinds_use_the_automation_grant(self):
+        config = dict(self.config, automation_inbox={"grant_id": "automation", "credentials_file": "/private/token.json"})
+        engine = a.Engine(config, self.store, self.remote)
+        automation = Fake()
+        for kind in ("user", "startup", "worker", "watch"):
+            self.store.enqueue(kind, "Assistant inbox source: worker. Example.", kind)
+        with mock.patch.object(engine, "automation_remote", return_value=automation) as connect:
+            for kind in ("user", "startup", "worker", "watch"):
+                engine.dispatch({"session_id": "root"})
+        self.assertEqual(connect.call_args_list, [mock.call("automation"), mock.call("automation")])
+        for remote, kinds in ((self.remote, ["user", "startup"]), (automation, ["worker", "watch"])):
+            self.assertEqual([name for name, _ in remote.calls], ["session_prompt", "session_prompt"])
+            for (_, args), kind in zip(remote.calls, kinds):
+                self.assertTrue(args["text"].startswith(f"Assistant inbox source: {kind}."))
+                self.assertEqual(args["session_id"], "root")
+                self.assertNotIn("automation_grant_id", args)
+
+    def test_automation_retry_and_receipt_stay_on_the_original_grant(self):
+        config = dict(self.config, automation_inbox={"grant_id": "automation", "credentials_file": "/private/token.json"})
+        engine = a.Engine(config, self.store, self.remote)
+        automation = Fake()
+        automation.lost, automation.running = "session_prompt", True
+        self.store.enqueue("report", "New result", "worker")
+        metadata = {"session_id": "root"}
+        with mock.patch.object(engine, "automation_remote", return_value=automation):
+            self.assertEqual(engine.dispatch(metadata)["code"], "network_result_unknown")
+        blocked = self.store.inbox("report")
+        self.assertEqual(blocked["state"], "automation_blocked")
+        self.assertIsNone(blocked["receipt"])
+        self.assertEqual(json.loads(blocked["command"])["automation_grant_id"], "automation")
+        retry_at = blocked["updated_at"] + 61
+        for changed in (self.config, dict(config, automation_inbox={**config["automation_inbox"], "grant_id": "new"})):
+            restarted = a.Engine(changed, Store(self.directory), self.remote)
+            with mock.patch("store.time.time", return_value=retry_at):
+                self.assertEqual(restarted.dispatch(metadata)["status"], "idle")
+        restarted = a.Engine(config, Store(self.directory), self.remote)
+        with mock.patch.object(restarted, "automation_remote", return_value=automation):
+            self.assertEqual(restarted.dispatch(metadata)["status"], "idle")
+            with mock.patch("store.time.time", return_value=retry_at):
+                restarted.dispatch(metadata)
+                restarted.dispatch(metadata)
+        self.assertEqual(automation.calls[0], automation.calls[1])
+        self.assertEqual([name for name, _ in automation.calls],
+            ["session_prompt", "session_prompt", "session_wait", "operation_get", "session_wait"])
+        self.assertEqual(len(automation.operations), 1)
+        self.assertEqual(self.remote.calls, [])
+
+    def test_removed_automation_grant_preserves_receipt_and_does_not_block_user(self):
+        queued = self.store.enqueue("watch", "Outstanding report", "watch")
+        self.store.inbox_command(queued["id"], {"request_key": "prior", "session_id": "root",
+            "text": "Stored command", "automation_grant_id": "automation"})
+        receipt = {"operation_id": "op", "session_id": "root", "state": "running"}
+        self.store.inbox_receipt(queued["id"], receipt)
+        self.store.enqueue("next-watch", "Later report", "watch")
+        user = self.store.enqueue("user", "Check parser fixtures")
+        metadata = {"session_id": "root"}
+        self.assertEqual(self.engine.dispatch(metadata)["code"], "pending_inbox_automation_grant_changed")
+        self.assertEqual(self.engine.dispatch(metadata)["inbox_id"], user["id"])
+        self.assertEqual(self.store.blocked_automation_inbox_count(), 1)
+        self.assertEqual(json.loads(self.store.inbox("watch")["receipt"]), receipt)
+        self.assertEqual(self.store.inbox("next-watch")["state"], "queued")
+        self.assertEqual(len(self.remote.calls), 1)
+        self.assertIn("Check parser fixtures", self.remote.calls[0][1]["text"])
+
+    def test_saturated_automation_inbox_preserves_pinned_rows_and_accepts_user_input(self):
+        for index in range(100):
+            key = f"watch:{index}"
+            row = self.store.enqueue(key, "Report", "watch")
+            self.store.inbox_command(row["id"], {"request_key": key, "session_id": "root",
+                "text": "Stored command", "automation_grant_id": "original"})
+            if index < 99:
+                self.store.defer_automation_inbox(row["id"], "http_401")
+        first = self.store.inbox("watch:0")
+        with self.assertRaisesRegex(Problem, "assistant_inbox_full"):
+            self.store.enqueue("next-watch", "Later report", "watch")
+        user = self.store.enqueue("user", "Check parser fixtures")
+        self.assertEqual(self.engine.dispatch({"session_id": "root"})["inbox_id"], user["id"])
+        self.assertEqual(self.store.inbox("watch:0"), first)
+        self.assertEqual(self.store.blocked_automation_inbox_count(), 99)
+
+    def test_preexisting_automation_command_keeps_using_the_primary_grant(self):
+        row = self.store.enqueue("existing-watch", "New report", "watch")
+        self.store.inbox_command(row["id"], {"request_key": "prior", "session_id": "root", "text": "Stored command"})
+        config = dict(self.config, automation_inbox={"grant_id": "automation", "credentials_file": "/private/token.json"})
+        engine = a.Engine(config, self.store, self.remote)
+        with mock.patch.object(engine, "automation_remote") as connect:
+            engine.dispatch({"session_id": "root"})
+        connect.assert_not_called()
+        self.assertEqual(self.remote.calls[0][1]["request_key"], "prior")
+
+    def test_automation_preflight_requires_a_separate_exact_grant(self):
+        config = dict(self.config, automation_inbox={"grant_id": "automation", "credentials_file": "/private/token.json"})
+        engine = a.Engine(config, self.store, self.remote)
+        remote = mock.Mock()
+        caps = {"client_id": "automation", "execution": True, "existing_sessions": True, "scope": {
+            "hat_ids": ["assistant-hat"], "all_hats": False, "all_hosts": False,
+            "roots": [{"host_id": "assistant-host", "root": config["cwd"]}]}}
+        with mock.patch.object(engine, "automation_remote", return_value=remote):
+            remote.call.return_value = caps
+            self.assertEqual(engine.preflight()["status"], "ready")
+            for invalid in (
+                {**caps, "client_id": "grant"}, {**caps, "existing_sessions": False},
+                {**caps, "scope": {**caps["scope"], "all_hosts": True}},
+                {**caps, "scope": {**caps["scope"], "roots": [{"host_id": "assistant-host", "root": "/"}]}},
+            ):
+                remote.call.return_value = invalid
+                with self.assertRaisesRegex(Problem, "assistant_automation_inbox_grant_requires_exact"):
+                    engine.preflight()
+
+    def test_automation_remote_checks_the_configured_grant_before_sending(self):
+        token_file = self.directory / "automation.json"
+        token = "hnry_external_" + "a" * 64
+        save_json(token_file, {"token": token})
+        config = dict(self.config, automation_inbox={"grant_id": "automation", "credentials_file": str(token_file)})
+        engine = a.Engine(config, self.store, self.remote)
+        remote = engine.automation_remote("automation")
+
+        def transport(url, payload, headers):
+            self.assertEqual(headers["Authorization"], "Bearer " + token)
+            if payload["method"] == "initialize":
+                result = {"protocolVersion": a.runner.VERSION}
+            else:
+                self.assertEqual(payload["params"]["name"], "hennery_capabilities")
+                result = {"structuredContent": {"data": {"client_id": "different"}}}
+            return {"id": payload["id"], "result": result}
+
+        remote.client.transport = transport
+        with self.assertRaisesRegex(Problem, "assistant_grant_changed"):
+            remote.call("session_prompt", {"session_id": "root"})
+
+    def test_automation_remote_uses_one_bearer_when_the_file_changes_during_dispatch(self):
+        token_file = self.directory / "automation.json"
+        token, replacement = ("hnry_external_" + char * 64 for char in "ab")
+        save_json(token_file, {"token": token})
+        config = dict(self.config, automation_inbox={"grant_id": "automation", "credentials_file": str(token_file)})
+        engine = a.Engine(config, self.store, self.remote)
+        remote = engine.automation_remote("automation")
+
+        def transport(url, payload, headers):
+            self.assertEqual(headers["Authorization"], "Bearer " + token)
+            if payload["method"] == "initialize":
+                result = {"protocolVersion": a.runner.VERSION}
+            else:
+                tool = payload["params"]["name"]
+                if tool == "hennery_capabilities":
+                    save_json(token_file, {"token": replacement})
+                value = {"client_id": "automation"} if tool == "hennery_capabilities" else {"state": "completed"}
+                result = {"structuredContent": {"data": value}}
+            return {"id": payload["id"], "result": result}
+
+        remote.client.transport = transport
+        self.assertEqual(remote.call("session_prompt", {"session_id": "root"})["state"], "completed")
+        self.assertEqual(engine.automation_remote("automation").client.token(), replacement)
+
+    def test_automation_credential_cannot_alias_ingress_or_replace_a_static_token(self):
+        path = self.directory / "config.json"
+        ingress = Path(self.config["inbox_credentials_file"])
+        save_json(ingress, {"token": "local-secret"})
+        hardlink = self.directory / "hardlink.json"
+        os.link(ingress, hardlink)
+        for alias in (self.config["credentials_file"], str(ingress), str(hardlink)):
+            config = dict(self.config, automation_inbox={"grant_id": "automation", "credentials_file": alias})
+            save_json(path, config)
+            with self.assertRaisesRegex(Problem, "invalid_automation_inbox_configuration"):
+                a.load_config(path)
+        token_file = self.directory / "automation.json"
+        save_json(token_file, {"token": "local-secret"})
+        config = dict(self.config, automation_inbox={"grant_id": "automation", "credentials_file": str(token_file)})
+        save_json(path, config)
+        engine = a.Engine(a.load_config(path), self.store, self.remote)
+        with self.assertRaisesRegex(Problem, "invalid_automation_inbox_token"):
+            engine.automation_remote("automation")
+
     def test_configure_resolves_only_unique_consented_names_and_pins_grant(self):
         config = dict(self.config, enabled=False, host_name="assistant-host", hat_name="assistant-hat",
             worker_templates=[{"host_id": "work-host", "hat_name": "work", "roots": ["/work"], "agents": ["claude"]}])

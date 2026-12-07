@@ -144,6 +144,32 @@ existing conversation; no separate mobile push channel is installed here.
 An unavailable worker or watch is reported in local health while queued
 Assistant input can still be delivered. It never silently relaunches that job.
 
+To collapse new worker receipts and watch updates in Hennery, configure a
+separate static external client for these events. Issue it using the operator
+API (`POST /api/external-clients` with fresh step-up) with `inbox_worker: true`,
+control of existing sessions, and a grant for only the Assistant hat, host and
+exact workspace. Check the returned client record for the marker before using
+its ID. Store its bearer separately as `{"token":"…"}` in a mode-0600 file.
+
+```json
+{
+  "automation_inbox": {
+    "grant_id": "id-from-the-issued-client-record",
+    "credentials_file": "/home/assistant/.config/hennery-assistant/automation.json"
+  }
+}
+```
+
+Run `preflight` after adding this optional configuration. User and startup
+messages use the primary OAuth grant. A command already persisted for delivery
+keeps its original grant for retries and receipt checks. If delivery fails, the
+Assistant retains the report and its receipt as `automation_blocked` and
+continues operator input. The supervisor reports the blocked count and retries
+when the original grant is configured, the inbox is otherwise idle and a
+minute has passed. Pending and blocked automation share a 100-message limit.
+Operator input and startup have their own 100-message limit. Settle pending
+deliveries before replacing a grant.
+
 For an existing Caddy listener, the optional `hennery-assistant-alias` helper
 adds only a GET/HEAD route, strips cookies and authorization before the alias
 upstream, and preserves the collector proxy. It defaults to port 9088. Pass
