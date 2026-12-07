@@ -20,6 +20,11 @@ Start by gathering + grouping the alerts, then SHOW THE PLAN (package → fix �
 mechanism) before applying — the direct-vs-transitive and keyed-vs-blanket
 decisions are where mistakes happen.
 
+Record the repositories and the requested end state before editing. A request
+for a remediation PR is satisfied by a verified patch and an open PR. For a
+zero-alert sweep, completion requires a successful post-merge read showing zero
+open Dependabot alerts in every in-scope repository.
+
 ## When to Use
 
 - "Fix the Dependabot alerts", "clear the security alerts", "bump the vulnerable deps".
@@ -82,8 +87,8 @@ the install won't select it.
 
 ## 4. Verify (lockfile, not just CI)
 
-- Re-grep the lockfile for EVERY alerted package; confirm no instance remains in a
-  vulnerable range:
+- Check every affected lockfile for every alerted package and confirm that all
+  resolved versions fall outside the vulnerable range.
   ```bash
   grep -oE "'?<pkg>@[0-9][^:'\"()]*" <lockfile> | sort -uV
   ```
@@ -106,11 +111,28 @@ the install won't select it.
 
 ## 6. After merge
 
-- Dependabot closes **package.json-manifest** alerts quickly but re-evaluates
-  **lockfile (transitive)** alerts on a slower cadence — often hours. If the
-  lockfile is verifiably clean, remaining lockfile alerts are re-scan lag and will
-  auto-close. DON'T manually dismiss them (auto-close records "Fixed" — a clean
-  audit trail).
+For a zero-alert sweep, run [verify-open-alerts.sh](scripts/verify-open-alerts.sh)
+with the authenticated `gh` identity for the repositories in scope. Resolve
+the script path from this skill directory and pass every in-scope repository,
+including repositories that needed no PR.
+
+```bash
+bash /path/to/this/skill/scripts/verify-open-alerts.sh example/web example/tooling
+```
+
+The script prints one JSON record per repository with the time of the read and
+any remaining alert links. Exit 0 confirms zero open alerts across the supplied
+repositories. Exit 1 means alerts remain. Exit 2 means at least one result
+could not be verified, even if other reads succeeded.
+
+- If alerts remain, check each alert's affected path and resolved version on
+  the current default branch. Record the commit you inspected. A vulnerable
+  version there needs further remediation. If the affected default-branch
+  lockfile is clean, report the alert as still open while waiting for GitHub
+  to re-evaluate it. Recheck when possible.
+- Report incomplete reads and unresolved alerts with their repository, link
+  where available, and next verification step. Leave alerts open for Dependabot
+  to mark fixed when it detects the remediation.
 
 ## Common Mistakes
 
