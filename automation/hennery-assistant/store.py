@@ -89,16 +89,38 @@ class Store:
                 if prior["digest"] != checksum:
                     raise Problem("request_key_conflict")
                 return dict(prior)
-            if db.execute("SELECT count(*) FROM inbox WHERE state NOT IN ('completed','failed','cancelled','not_delivered')").fetchone()[0] >= 100:
+            is_automation = kind in {"worker", "watch"}
+            pending = db.execute("""SELECT count(*) FROM inbox
+                WHERE state NOT IN ('completed','failed','cancelled','not_delivered')
+                AND (kind IN ('worker','watch')) = ?""", (is_automation,)).fetchone()[0]
+            if pending >= 100:
                 raise Problem("assistant_inbox_full")
             now = time.time()
             cursor = db.execute("INSERT INTO inbox(request_key,kind,body,digest,created_at,updated_at) VALUES(?,?,?,?,?,?)", (request_key, kind, text, checksum, now, now))
             return dict(db.execute("SELECT * FROM inbox WHERE id=?", (cursor.lastrowid,)).fetchone())
 
-    def next_inbox(self):
+    def next_inbox(self, *, automation_grant_id=None, include_blocked=False):
         with self.db() as db:
-            row = db.execute("SELECT * FROM inbox WHERE state NOT IN ('completed','failed','cancelled','not_delivered') ORDER BY id LIMIT 1").fetchone()
+            row = db.execute("""SELECT * FROM inbox
+                WHERE state NOT IN ('completed','failed','cancelled','not_delivered')
+                AND (state <> 'automation_blocked' OR ?1 OR
+                     (json_extract(command,'$.automation_grant_id') = ?2 AND updated_at <= ?3))
+                ORDER BY CASE
+                    WHEN ?1 THEN 0
+                    WHEN state = 'automation_blocked' THEN 2
+                    WHEN kind IN ('worker','watch') AND EXISTS
+                         (SELECT 1 FROM inbox WHERE state = 'automation_blocked') THEN 1
+                    ELSE 0 END, id LIMIT 1""", (include_blocked, automation_grant_id, time.time() - 60)).fetchone()
             return dict(row) if row else None
+
+    def defer_automation_inbox(self, ident, code):
+        with self.db(True) as db:
+            db.execute("UPDATE inbox SET state='automation_blocked',error=?,updated_at=? WHERE id=?",
+                (code, time.time(), ident))
+
+    def blocked_automation_inbox_count(self):
+        with self.db() as db:
+            return db.execute("SELECT count(*) FROM inbox WHERE state='automation_blocked'").fetchone()[0]
 
     def inbox(self, request_key):
         with self.db() as db:
