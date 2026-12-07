@@ -13,6 +13,14 @@ set small (target: under ~15 KB total). Paths resolve relative to `~/.claude/`.
 @rules/memory-systemic-mistakes.md
 @rules/memory-lessons.md
 
+## Ticket work
+
+For Jira or GitHub tickets, run `ticket-ownership-preflight` against current
+tracker and PR data before assignment, implementation, delegation, or opening
+a new PR. Read the shared skill in the active runtime's user skills directory.
+If verification is incomplete or there is existing ownership, stop the new
+work and report the evidence or coordinate a handoff.
+
 ## Where memory lives
 
 | Kind | Where | Loaded |
