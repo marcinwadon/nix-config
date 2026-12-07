@@ -13,7 +13,13 @@ def response(state="OPEN"):
         "data": {"repository": {"pullRequest": {
             "state": state,
             "headRefOid": "current",
+            "author": {"login": "contributor"},
+            "baseRefName": "main",
+            "mergeCommit": None,
             "reviewDecision": "REVIEW_REQUIRED",
+            "reviewRequests": {"totalCount": 1, "nodes": [
+                {"requestedReviewer": {"login": "reviewer"}},
+            ]},
             "statusCheckRollup": None,
             "reviews": {"totalCount": 3, "nodes": [
                 {"state": "APPROVED", "commit": {"oid": "previous"}},
@@ -78,6 +84,41 @@ class GitHubSnapshotTests(unittest.TestCase):
         self.assertEqual(report["rows"][0]["pullRequest"]["incompleteHistory"], ["comments"])
         self.assertNotIn("pullRequest", report["rows"][1])
         self.assertNotIn("pullRequest", report["rows"][2])
+
+    def test_report_keeps_approval_holds_and_other_failures_distinct(self):
+        payload = response()
+        checks = [
+            {"name": "external CI", "status": "COMPLETED", "conclusion": "ACTION_REQUIRED",
+             "isRequired": True},
+            {"name": "optional test", "status": "COMPLETED", "conclusion": "FAILURE",
+             "isRequired": False},
+        ]
+        payload["data"]["repository"]["pullRequest"]["statusCheckRollup"] = {
+            "state": "FAILURE", "contexts": {"totalCount": 2, "nodes": checks},
+        }
+        status, report, run = self.run_snapshot(["x/y#1"], [cli_result(payload)])
+        self.assertEqual(status, 0)
+        pr = report["rows"][0]["pullRequest"]
+        self.assertEqual(pr["statusCheckRollup"]["contexts"]["nodes"], checks)
+        self.assertEqual(pr["reviewRequests"]["nodes"][0]["requestedReviewer"]["login"], "reviewer")
+        self.assertIn("isRequired(pullRequestNumber: $number)", run.call_args.args[0][6])
+
+    def test_reports_merge_commit_authors_and_flags_partial_follow_up_evidence(self):
+        payload = response("MERGED")
+        merge_commit = {"oid": "merged", "url": "https://github.com/x/y/commit/merged",
+                        "authors": {"totalCount": 26, "nodes": [{"user": {"login": "contributor"}}]}}
+        pr = payload["data"]["repository"]["pullRequest"]
+        pr["mergeCommit"] = merge_commit
+        pr["reviewRequests"]["totalCount"] = 51
+        pr["statusCheckRollup"] = {"state": "SUCCESS", "contexts": {"totalCount": 51, "nodes": []}}
+        status, report, _ = self.run_snapshot(["x/y#1"], [cli_result(payload)])
+        self.assertEqual(status, 1)
+        self.assertEqual(report["prsWithTruncatedFollowUpEvidence"], 1)
+        row = report["rows"][0]["pullRequest"]
+        self.assertEqual(row["mergeCommit"], merge_commit)
+        self.assertEqual(row["truncatedFollowUpEvidence"], [
+            "reviewRequests", "statusCheckRollup.contexts", "mergeCommit.authors",
+        ])
 
     def test_invalid_ref_is_rejected_before_fetching_any_pr(self):
         with (

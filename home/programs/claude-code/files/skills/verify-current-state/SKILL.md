@@ -1,6 +1,6 @@
 ---
 name: verify-current-state
-description: Verify mutable facts before reporting current status or recommending action. Use for pull request queues and follow-up checks, on-call schedules, and claims about which capabilities exist or are available.
+description: Verify mutable facts before reporting current status or recommending action. Use for pull request queues, who has the next action, whether a contribution landed through another PR, on-call schedules, and service capabilities.
 ---
 
 Use historical notes, previous reports, and notifications to find candidates.
@@ -27,6 +27,45 @@ cannot establish readiness. For a merge recommendation, also verify required
 checks, applicable rules, and queue state. Refresh an affected row after a new
 commit, review, notification, or status correction. A refresh of a known list
 does not discover newly opened PRs.
+
+### Next action on an open PR
+
+- Identify each active blocker and who can move it. Read current-head review
+  feedback and thread replies for a concrete author action such as a change,
+  question, failed required test, or confirmed conflict. Review requests identify
+  outstanding reviewers. An assignee may be a reviewer or QA owner.
+- Check individual CI contexts and whether they are required. If the rollup
+  is incomplete, a check failed to start, or the PR is from a fork and CI is
+  blocked, inspect Actions runs for the current head. An explicit approval hold
+  can appear there even when the rollup only says failure. A startup failure alone
+  leaves the cause unknown. Assign a confirmed fork approval hold to a
+  maintainer. A review or QA wait and a pending run each have their own next
+  actor or event.
+  Use the base repository and `headRefOid` from the snapshot with
+  `gh api --paginate "repos/OWNER/REPO/actions/runs?head_sha=HEAD_SHA&per_page=100"`.
+  Verify the run's source and link it when it explains the wait.
+- Check whether a bot's review is reporting an external gate or asking for a
+  code change. Report concrete author actions alongside any external waits.
+  Missing or truncated signals stay unverified. Report waits privately without
+  posting reminders or reservation comments.
+
+### Work taken forward in another PR
+
+- Read the original PR and candidates from its timeline (including cross-links
+  and closing comments). Search open and merged PRs by ticket and symptom.
+  Check the candidate's diff, target branch, and merge state. A takeover of
+  review or a link in conversation is insufficient evidence of code reuse.
+- Verify what landed using the merged commit and history of the intended target
+  branch. For an original commit with a stable SHA, check ancestry against the
+  successor's merge commit and confirm the successor introduced it. When a
+  squash, rebase or cherry-pick rewrites the SHA, compare the actual change and
+  check author or co-author credit on the landed commit. The snapshot shows
+  authors of the merge commit only. For a merge that retains separate commits,
+  inspect those landed commits directly. PR author and commit author may differ.
+- Report the original PR's outcome, then link the successor PR and the landed
+  commit when verified. Distinguish an open successor, landed code with credit,
+  an equivalent change from independently authored earlier work, and unresolved
+  provenance. A closed original or similar diff alone does not establish credit.
 
 ## Schedules and capabilities
 

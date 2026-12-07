@@ -13,7 +13,28 @@ query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       url title state isDraft headRefOid mergedAt closedAt mergeable mergeStateStatus
-      reviewDecision statusCheckRollup { state }
+      author { login }
+      baseRefName isCrossRepository
+      mergeCommit { oid url authors(first: 25) { totalCount nodes { user { login } } } }
+      reviewDecision
+      reviewRequests(first: 50) {
+        totalCount
+        nodes { requestedReviewer { ... on User { login } ... on Team { slug organization { login } } } }
+      }
+      statusCheckRollup {
+        state
+        contexts(first: 50) {
+          totalCount
+          nodes {
+            ... on CheckRun {
+              name status conclusion detailsUrl isRequired(pullRequestNumber: $number)
+            }
+            ... on StatusContext {
+              context state targetUrl isRequired(pullRequestNumber: $number)
+            }
+          }
+        }
+      }
       reviews(last: 100) {
         totalCount
         nodes { author { login } state submittedAt url commit { oid } }
@@ -67,6 +88,17 @@ def read_pr(ref):
             if connection is None or connection["totalCount"] != len(connection["nodes"]):
                 incomplete.append(field)
         pr["incompleteHistory"] = incomplete
+        rollup = pr["statusCheckRollup"]
+        merge_commit = pr["mergeCommit"]
+        connections = {
+            "reviewRequests": pr["reviewRequests"],
+            "statusCheckRollup.contexts": rollup["contexts"] if rollup else None,
+            "mergeCommit.authors": merge_commit["authors"] if merge_commit else None,
+        }
+        pr["truncatedFollowUpEvidence"] = [
+            name for name, connection in connections.items()
+            if connection is not None and connection["totalCount"] != len(connection["nodes"])
+        ]
         if pr["reviews"] is not None:
             for review in pr["reviews"]["nodes"]:
                 commit = review["commit"]
@@ -97,6 +129,7 @@ def main():
     rows = []
     counts = dict.fromkeys(("OPEN", "CLOSED", "MERGED", "UNVERIFIED"), 0)
     incomplete = 0
+    truncated_follow_up = 0
     for ref in sorted(refs, key=lambda ref: (ref[0], ref[1], int(ref[2]))):
         owner, repo, number = ref
         row = read_pr(ref)
@@ -104,6 +137,8 @@ def main():
         counts[pr["state"] if pr else "UNVERIFIED"] += 1
         if pr and pr["incompleteHistory"]:
             incomplete += 1
+        if pr and pr["truncatedFollowUpEvidence"]:
+            truncated_follow_up += 1
         rows.append({
             "reference": f"{owner}/{repo}#{number}",
             "readFinishedAt": utc_now(),
@@ -116,10 +151,11 @@ def main():
         "readFinishedAt": utc_now(),
         "counts": counts,
         "prsWithIncompleteHistory": incomplete,
+        "prsWithTruncatedFollowUpEvidence": truncated_follow_up,
         "rows": rows,
     }, sys.stdout, indent=2)
     print()
-    return int(bool(counts["UNVERIFIED"] or incomplete))
+    return int(bool(counts["UNVERIFIED"] or incomplete or truncated_follow_up))
 
 
 if __name__ == "__main__":
