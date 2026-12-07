@@ -33,7 +33,10 @@ in
           fi
         done
         workflow="$RULES_DIR/memory-workflow.md"
-        for rule in ${./files/workflow-continuation.md} ${./files/workflow-scope.md}; do
+        for rule in \
+          "${./files/workflow-continuation.md}" \
+          "${./files/workflow-scope.md}" \
+          "${./files/workflow-outcomes.md}"; do
           IFS= read -r heading < "$rule"
           if ! grep -Fxq -- "$heading" "$workflow"; then
             {
