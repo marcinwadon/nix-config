@@ -33,12 +33,15 @@ in
           fi
         done
         workflow="$RULES_DIR/memory-workflow.md"
-        if ! grep -Fxq '## Finish authorized work' "$workflow"; then
-          {
-            printf '\n\n'
-            cat ${./files/workflow-continuation.md}
-          } >> "$workflow"
-        fi
+        for rule in ${./files/workflow-continuation.md} ${./files/workflow-scope.md}; do
+          IFS= read -r heading < "$rule"
+          if ! grep -Fxq -- "$heading" "$workflow"; then
+            {
+              printf '\n\n'
+              cat "$rule"
+            } >> "$workflow"
+          fi
+        done
       fi
     ''
   );
