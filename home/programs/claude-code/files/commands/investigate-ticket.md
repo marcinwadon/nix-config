@@ -1,5 +1,16 @@
 Investigate Jira ticket $ARGUMENTS and prepare for implementation.
 
+Use Jira in read-only mode for this investigation. Return findings and proposed
+next steps in the current conversation. Creating follow-up tickets, posting
+comments, editing the ticket, and changing its status require their own explicit
+instruction. An `In Review` status carries no publication approval.
+
+Before publishing a recommendation, decision, or commitment on the user's
+behalf, use the exact wording and destination the user supplied or approved.
+If either needs approval, show the full draft and destination in the current
+conversation. Keep proposed owners, recurring work, and other unapproved
+commitments in the conversation.
+
 ## Instructions
 
 1. Fetch ticket details from Jira:
