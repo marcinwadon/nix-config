@@ -98,6 +98,10 @@ the install won't select it.
 - Use the repo's commit convention. If it requires a ticket in the scope, ASK for
   the ticket number before committing — don't invent one.
 - PR body: a table (package / was / now / mechanism) + the verification results.
+- Follow [review readiness](../review-readiness/SKILL.md) when opening the PR.
+  If `pnpm dedupe --check` fails the same way on the target branch, document
+  the comparison and follow the repository's review and merge requirements.
+  The lockfile still needs to show that all affected versions are patched.
 - Disclose AI authorship per any org policy footer requirement.
 
 ## 6. After merge
