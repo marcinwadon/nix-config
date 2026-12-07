@@ -61,6 +61,14 @@ fact silently — an unrecorded memory is worse than a visible failure.
 Claude Code reads and writes the same files, so anything you record here is
 available there, and vice versa.
 
+## Ticket work
+
+For Jira or GitHub tickets, run `ticket-ownership-preflight` against current
+tracker and PR data before assignment, implementation, delegation, or opening
+a new PR. Read the shared skill in the active runtime's user skills directory.
+If verification is incomplete or there is existing ownership, stop the new
+work and report the evidence or coordinate a handoff.
+
 ## Skills
 
 My personal workflows live as skills in `~/.codex/skills/`. Prefer an existing
