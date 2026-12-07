@@ -18,18 +18,28 @@ in
   # Seed the memory-rule stubs as WRITABLE files (copy-if-absent), not symlinks,
   # so the auto-update memory rule can append to them per-machine. The shared
   # CLAUDE.md @-imports rules/memory-*.md; this guarantees those imports resolve
-  # on a fresh CT. Never clobbers files that already exist (grown memory wins).
+  # on a fresh CT. Keep existing memory and append shared workflow guidance
+  # once if the operator has not already added that section.
   home.activation.seedClaudeRules = lib.mkIf shareConfig (
     lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      RULES_DIR="$HOME/.claude/rules"
-      SEED_DIR=${./files/rules-seed}
-      mkdir -p "$RULES_DIR"
-      for seed in "$SEED_DIR"/*.md; do
-        dest="$RULES_DIR/$(basename "$seed")"
-        if [ ! -e "$dest" ]; then
-          install -m 0644 "$seed" "$dest"
+      if [[ ! -v DRY_RUN ]]; then
+        RULES_DIR="$HOME/.claude/rules"
+        SEED_DIR=${./files/rules-seed}
+        mkdir -p "$RULES_DIR"
+        for seed in "$SEED_DIR"/*.md; do
+          dest="$RULES_DIR/$(basename "$seed")"
+          if [ ! -e "$dest" ]; then
+            install -m 0644 "$seed" "$dest"
+          fi
+        done
+        workflow="$RULES_DIR/memory-workflow.md"
+        if ! grep -Fxq '## Finish authorized work' "$workflow"; then
+          {
+            printf '\n\n'
+            cat ${./files/workflow-continuation.md}
+          } >> "$workflow"
         fi
-      done
+      fi
     ''
   );
 
